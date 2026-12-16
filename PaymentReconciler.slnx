@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PaymentReconciler/PaymentReconciler.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PaymentReconciler.Tests/PaymentReconciler.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,84 @@
+@page "/import"
+@using PaymentReconciler.Parsing
+@inject IServiceScopeFactory Scopes
+@inject StatementParserRegistry Parsers
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
+
+<PageTitle>Import statement · Payment Reconciler</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Import a bank statement</MudText>
+<MudText Class="mb-4 mud-text-secondary">
+    Each bank exports a different CSV layout. Pick the bank, upload the file, and the app reads only the incoming payments.
+    No file at hand? Download a sample:
+    <MudLink Href="samples/banco-andino.csv" Target="_blank">Banco Andino</MudLink> ·
+    <MudLink Href="samples/global-trust-bank.csv" Target="_blank">Global Trust Bank</MudLink>
+</MudText>
+
+<MudPaper Class="pa-4" MaxWidth="560px">
+    <MudSelect T="string" Label="Bank" @bind-Value="_bank" Variant="Variant.Outlined" Class="mb-4">
+        @foreach (var b in Parsers.Banks)
+        {
+            <MudSelectItem Value="b">@b</MudSelectItem>
+        }
+    </MudSelect>
+
+    <MudFileUpload T="IBrowserFile" Accept=".csv,.txt" FilesChanged="OnFileSelected" MaximumFileCount="1">
+        <CustomContent Context="upload">
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.AttachFile" OnClick="@upload.OpenFilePickerAsync">
+                @(_file?.Name ?? "Choose CSV file")
+            </MudButton>
+        </CustomContent>
+    </MudFileUpload>
+
+    <MudButton Class="mt-4" Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_file is null || _bank is null || _busy)" OnClick="ImportAsync">
+        @if (_busy) { <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" /> }
+        Import and match
+    </MudButton>
+</MudPaper>
+
+@if (_result is not null)
+{
+    <MudAlert Class="mt-4" Severity="Severity.Success">
+        Read @_result.Lines payments: @_result.Proposed with a proposed match, @_result.Unmatched without one.
+        <MudLink Href="/review">Review them now</MudLink>
+    </MudAlert>
+}
+
+@code {
+    private const long MaxBytes = 2 * 1024 * 1024;
+    private string? _bank;
+    private IBrowserFile? _file;
+    private bool _busy;
+    private ImportResult? _result;
+
+    private void OnFileSelected(IBrowserFile file)
+    {
+        _file = file;
+        _result = null;
+    }
+
+    private async Task ImportAsync()
+    {
+        _busy = true;
+        try
+        {
+            // Copy to memory first: the browser stream must not be read inside the DB transaction.
+            using var buffer = new MemoryStream();
+            await using (var upload = _file!.OpenReadStream(MaxBytes))
+                await upload.CopyToAsync(buffer);
+            buffer.Position = 0;
+
+            _result = await Scopes.RunAsync<ReconciliationService, ImportResult>(svc => svc.ImportAsync(_bank!, _file.Name, buffer));
+            _file = null;
+        }
+        catch (Exception ex) when (ex is StatementFormatException or IOException)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

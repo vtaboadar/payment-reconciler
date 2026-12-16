@@ -1,0 +1,36 @@
+@page "/invoices"
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>Invoices · Payment Reconciler</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Invoices</MudText>
+<MudText Class="mb-4 mud-text-secondary">Receivables as they would come from the ERP (fictional demo data).</MudText>
+
+<MudTable Items="_invoices" Dense="true" Hover="true" Loading="_invoices is null" Breakpoint="Breakpoint.Sm">
+    <HeaderContent>
+        <MudTh>Number</MudTh>
+        <MudTh>Customer</MudTh>
+        <MudTh>Due</MudTh>
+        <MudTh Style="text-align:right">Amount</MudTh>
+        <MudTh>Status</MudTh>
+        <MudTh>ERP payment</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Number">@context.Number</MudTd>
+        <MudTd DataLabel="Customer">@context.Customer</MudTd>
+        <MudTd DataLabel="Due">@context.DueDate.ToString("dd/MM/yyyy")</MudTd>
+        <MudTd DataLabel="Amount" Style="text-align:right">@context.Amount.ToString("N0")</MudTd>
+        <MudTd DataLabel="Status">
+            <MudChip T="string" Size="Size.Small" Color="@(context.Status == InvoiceStatus.Paid ? Color.Success : Color.Default)">@context.Status</MudChip>
+        </MudTd>
+        <MudTd DataLabel="ERP payment">@(context.ErpPaymentId ?? "—")</MudTd>
+    </RowTemplate>
+</MudTable>
+
+@code {
+    private List<Invoice>? _invoices;
+
+    protected override async Task OnInitializedAsync() =>
+        _invoices = await Scopes.RunAsync<AppDbContext, List<Invoice>>(db =>
+            db.Invoices.AsNoTracking().OrderBy(i => i.Status).ThenBy(i => i.DueDate).ToListAsync());
+}

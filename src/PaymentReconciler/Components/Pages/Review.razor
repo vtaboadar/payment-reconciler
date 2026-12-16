@@ -1,0 +1,141 @@
+@page "/review"
+@using PaymentReconciler.Api
+@inject IServiceScopeFactory Scopes
+@inject ISnackbar Snackbar
+@inject IDialogService Dialogs
+
+<PageTitle>Review matches · Payment Reconciler</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Review matches</MudText>
+<MudText Class="mb-4 mud-text-secondary">
+    Nothing reaches the ERP until a person approves it. Score: amount 30 · invoice number in the reference 50 ·
+    customer name 15 · date within @PaymentReconciler.Matching.PaymentMatcher.DateToleranceDays days 5.
+</MudText>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudChipSet T="TransactionStatus?" SelectedValue="_filter" SelectedValueChanged="OnFilterChanged" CheckMark="true" SelectionMode="SelectionMode.SingleSelection">
+        <MudChip T="TransactionStatus?" Value="TransactionStatus.Proposed">Proposed</MudChip>
+        <MudChip T="TransactionStatus?" Value="TransactionStatus.Unmatched">Unmatched</MudChip>
+        <MudChip T="TransactionStatus?" Value="TransactionStatus.Approved">Approved</MudChip>
+        <MudChip T="TransactionStatus?" Value="TransactionStatus.Rejected">Rejected</MudChip>
+    </MudChipSet>
+    <MudSpacer />
+    @if (_filter == TransactionStatus.Proposed)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || !_rows.Any(r => r.MatchScore >= HighConfidence))"
+                   OnClick="ApproveHighConfidenceAsync">
+            Approve all with score ≥ @HighConfidence
+        </MudButton>
+    }
+</MudStack>
+
+<MudTable Items="_rows" Dense="true" Hover="true" Loading="_loading" Breakpoint="Breakpoint.Sm">
+    <HeaderContent>
+        <MudTh>Date</MudTh>
+        <MudTh Style="text-align:right">Amount</MudTh>
+        <MudTh>Reference / description</MudTh>
+        <MudTh>Invoice</MudTh>
+        <MudTh>Score</MudTh>
+        <MudTh></MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Date">@context.Date.ToString("dd/MM/yyyy")</MudTd>
+        <MudTd DataLabel="Amount" Style="text-align:right">@context.Amount.ToString("N0")</MudTd>
+        <MudTd DataLabel="Reference">
+            <MudText Typo="Typo.body2">@context.Reference</MudText>
+            <MudText Typo="Typo.caption" Class="mud-text-secondary">@context.Description</MudText>
+        </MudTd>
+        <MudTd DataLabel="Invoice">@(context.InvoiceNumber ?? "—")</MudTd>
+        <MudTd DataLabel="Score">
+            @if (context.InvoiceNumber is not null)
+            {
+                <MudTooltip Text="@context.MatchReason">
+                    <MudChip T="string" Size="Size.Small" Color="@(context.MatchScore >= HighConfidence ? Color.Success : Color.Warning)">@context.MatchScore</MudChip>
+                </MudTooltip>
+            }
+        </MudTd>
+        <MudTd>
+            @if (context.Status == nameof(TransactionStatus.Proposed))
+            {
+                <MudButton Size="Size.Small" Color="Color.Success" Disabled="_busy" OnClick="() => ApproveAsync(context.Id)">Approve</MudButton>
+                <MudButton Size="Size.Small" Color="Color.Error" Disabled="_busy" OnClick="() => RejectAsync(context.Id)">Reject</MudButton>
+            }
+            else if (context.Status == nameof(TransactionStatus.Unmatched))
+            {
+                <MudButton Size="Size.Small" Disabled="_busy" OnClick="() => ChooseInvoiceAsync(context)">Choose invoice</MudButton>
+                <MudButton Size="Size.Small" Color="Color.Error" Disabled="_busy" OnClick="() => RejectAsync(context.Id)">Not a customer payment</MudButton>
+            }
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>Nothing here. <MudLink Href="/import">Import a statement</MudLink> to get started.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    private const int HighConfidence = 80;
+    private TransactionStatus? _filter = TransactionStatus.Proposed;
+    private List<TransactionDto> _rows = [];
+    private bool _loading, _busy;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task OnFilterChanged(TransactionStatus? value)
+    {
+        _filter = value ?? TransactionStatus.Proposed;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _rows = await Scopes.RunAsync<AppDbContext, List<TransactionDto>>(db => db.BankTransactions.AsNoTracking()
+            .Where(t => t.Status == _filter)
+            .OrderByDescending(t => t.MatchScore).ThenBy(t => t.Date)
+            .Select(t => new TransactionDto(t.Id, t.Date, t.Amount, t.Reference, t.Description, t.Status.ToString(),
+                t.Invoice != null ? t.Invoice.Number : null, t.MatchScore, t.MatchReason))
+            .ToListAsync());
+        _loading = false;
+    }
+
+    private Task ApproveAsync(int id) => RunAsync(async svc =>
+    {
+        var docId = await svc.ApproveAsync(id, ApiEndpoints.DemoReviewer);
+        Snackbar.Add($"Posted to ERP as {docId}", Severity.Success);
+    });
+
+    private Task RejectAsync(int id) => RunAsync(svc => svc.RejectAsync(id, ApiEndpoints.DemoReviewer));
+
+    private Task ApproveHighConfidenceAsync() => RunAsync(async svc =>
+    {
+        var ids = _rows.Where(r => r.MatchScore >= HighConfidence).Select(r => r.Id).ToList();
+        var ok = 0;
+        foreach (var id in ids)
+        {
+            try { await svc.ApproveAsync(id, ApiEndpoints.DemoReviewer); ok++; }
+            catch (ReconciliationException ex) { Snackbar.Add(ex.Message, Severity.Warning); }
+        }
+        Snackbar.Add($"{ok} payments posted to the ERP", Severity.Success);
+    });
+
+    private async Task ChooseInvoiceAsync(TransactionDto tx)
+    {
+        var parameters = new DialogParameters<CandidatesDialog> { { d => d.TransactionId, tx.Id } };
+        var dialog = await Dialogs.ShowAsync<CandidatesDialog>($"Invoices for {tx.Amount:N0}", parameters);
+        var result = await dialog.Result;
+        if (result is { Canceled: false, Data: int invoiceId })
+        {
+            await RunAsync(svc => svc.AssignAsync(tx.Id, invoiceId));
+            Snackbar.Add("Match proposed. Approve it from the Proposed tab.", Severity.Info);
+        }
+    }
+
+    private async Task RunAsync(Func<ReconciliationService, Task> action)
+    {
+        _busy = true;
+        try { await Scopes.RunAsync(action); }
+        catch (ReconciliationException ex) { Snackbar.Add(ex.Message, Severity.Error); }
+        finally { _busy = false; }
+        await LoadAsync();
+    }
+}

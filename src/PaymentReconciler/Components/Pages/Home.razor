@@ -1,0 +1,43 @@
+@page "/"
+@inject IServiceScopeFactory Scopes
+
+<PageTitle>Dashboard · Payment Reconciler</PageTitle>
+
+<MudText Typo="Typo.h4" GutterBottom="true">Dashboard</MudText>
+<MudText Class="mb-6 mud-text-secondary">
+    Upload a bank statement, let the matcher propose which invoice each payment belongs to,
+    and approve the matches. Approved payments are posted to a simulated ERP. All data is fictional.
+</MudText>
+
+@if (_stats is null)
+{
+    <MudProgressCircular Indeterminate="true" />
+}
+else
+{
+    <MudGrid>
+        <MudItem xs="12" sm="6" md="3"><Stat Label="Open invoices" Value="@_stats.OpenInvoices" /></MudItem>
+        <MudItem xs="12" sm="6" md="3"><Stat Label="Waiting for review" Value="@_stats.Proposed" /></MudItem>
+        <MudItem xs="12" sm="6" md="3"><Stat Label="Unmatched payments" Value="@_stats.Unmatched" /></MudItem>
+        <MudItem xs="12" sm="6" md="3"><Stat Label="Posted to ERP" Value="@_stats.Approved" /></MudItem>
+    </MudGrid>
+
+    <MudStack Row="true" Class="mt-6">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/import" StartIcon="@Icons.Material.Filled.UploadFile">Import a statement</MudButton>
+        <MudButton Variant="Variant.Outlined" Href="/review" StartIcon="@Icons.Material.Filled.FactCheck">Review matches</MudButton>
+    </MudStack>
+}
+
+@code {
+    private record Stats(int OpenInvoices, int Proposed, int Unmatched, int Approved);
+    private Stats? _stats;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _stats = await Scopes.RunAsync<AppDbContext, Stats>(async db => new Stats(
+            await db.Invoices.CountAsync(i => i.Status == InvoiceStatus.Open),
+            await db.BankTransactions.CountAsync(t => t.Status == TransactionStatus.Proposed),
+            await db.BankTransactions.CountAsync(t => t.Status == TransactionStatus.Unmatched),
+            await db.BankTransactions.CountAsync(t => t.Status == TransactionStatus.Approved)));
+    }
+}

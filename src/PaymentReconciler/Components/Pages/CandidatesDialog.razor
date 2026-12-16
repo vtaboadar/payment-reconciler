@@ -1,0 +1,42 @@
+@using PaymentReconciler.Matching
+@inject IServiceScopeFactory Scopes
+
+<MudDialog>
+    <DialogContent>
+        @if (_candidates is null)
+        {
+            <MudProgressCircular Indeterminate="true" />
+        }
+        else if (_candidates.Count == 0)
+        {
+            <MudText>No open invoice has exactly this amount. Partial payments are not supported yet.</MudText>
+        }
+        else
+        {
+            <MudList T="int" SelectedValueChanged="Pick">
+                @foreach (var c in _candidates)
+                {
+                    <MudListItem T="int" Value="c.Invoice.Id">
+                        <MudText Typo="Typo.body1">@c.Invoice.Number · @c.Invoice.Customer</MudText>
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">Due @c.Invoice.DueDate.ToString("dd/MM/yyyy") · score @c.Score (@c.Reason)</MudText>
+                    </MudListItem>
+                }
+            </MudList>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">Cancel</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public int TransactionId { get; set; }
+
+    private IReadOnlyList<MatchCandidate>? _candidates;
+
+    protected override async Task OnInitializedAsync() =>
+        _candidates = await Scopes.RunAsync<ReconciliationService, IReadOnlyList<MatchCandidate>>(svc => svc.CandidatesAsync(TransactionId));
+
+    private void Pick(int invoiceId) => MudDialog.Close(DialogResult.Ok(invoiceId));
+}
